@@ -34,6 +34,8 @@ Steps (each a separate module, so they can be swapped or tuned):
 | Align | `recon/align.py` | Z-up, floor plane at z = 0, first camera looking along +X |
 | Export | `export/usd.py` | USD mesh with vertex colors and triangle-mesh collider, one USD camera per frame |
 
+To swap VGGT's confidence for the learned confidence head (better pixel rankings, same geometry), see [docs/learned_confidence.md](docs/learned_confidence.md).
+
 Things to know:
 - **Scale is arbitrary.** VGGT doesn't know real size. Pass `--camera-height 1.4` (how high the phone was held, in meters) and the pipeline scales the scene so the cameras sit that high above the detected floor. Or pass `--scale <meters per unit>` if you know a real distance.
 - **Memory:** 64 frames use about 10.3 GB, and 96 run out of memory on a 16 GB card. More frames, and motion spacing (the default), make the poses at turns noticeably better.
