@@ -199,3 +199,120 @@ def make_report_figures(pix: pd.DataFrame, deltas: pd.DataFrame | None, out_dir:
             plt.close(fig)
             paths.append(out_dir / "region_deltas_heads.png")
     return paths
+
+
+# --------------------------------------------------------------------------- #
+# Readouts: learned confidence head + support probe
+# --------------------------------------------------------------------------- #
+SOURCE_LABELS = {"vggt": "VGGT confidence", "conf_only": "head: VGGT conf only",
+                 "dino": "head: + DINO (single-view)", "full": "head: + VGGT layers"}
+SOURCE_COLORS = {"vggt": "#9c9c9c", "conf_only": SERIES[0], "dino": SERIES[1], "full": SERIES[2]}
+# sequential single-hue ramp (light -> dark blue) for rank maps
+RANK_CMAP = ListedColormap(plt.get_cmap("Blues")(np.linspace(0.08, 1.0, 256)))
+
+
+def plot_head_comparison(metrics: pd.DataFrame, target: str = "depth"):
+    """Grouped bars per test split: within-condition Spearman(conf, -error) on all pixels and on
+    pixels hidden in their own view, and AUROC for flagging hidden pixels. Higher = better."""
+    panels = [
+        ("uniform", "spearman_within_condition", "Ranks error (all pixels)", True),
+        ("hidden", "spearman_within_condition", "Ranks error (hidden pixels)", True),
+        ("all", "auroc_flags_hidden", "Flags hidden pixels (AUROC)", False),
+    ]
+    m = metrics[metrics.target == target]
+    splits = list(dict.fromkeys(m.split))
+    sources = [s for s in ("vggt", "conf_only", "dino", "full") if s in set(m.source)]
+    fig, axes = plt.subplots(1, len(panels), figsize=(5.2 * len(panels), 4.2))
+    w = 0.8 / len(sources)
+    for ax, (grp, met, title, neg) in zip(axes, panels):
+        for i, src in enumerate(sources):
+            vals = []
+            for sp in splits:
+                r = m[(m.split == sp) & (m.source == src) & (m.group == grp) & (m.metric == met)]
+                v = float(r.value.iloc[0]) if len(r) and r.value.iloc[0] is not None else np.nan
+                vals.append(-v if neg else v)  # Spearman(conf, err) is negative when good -> flip
+            x = np.arange(len(splits)) + (i - (len(sources) - 1) / 2) * w
+            ax.bar(x, vals, width=w - 0.03, color=SOURCE_COLORS[src], label=SOURCE_LABELS[src])
+        if not neg:
+            ax.axhline(0.5, color=TEXT2, linewidth=1, linestyle="--")
+        ax.set_xticks(range(len(splits)), splits, rotation=20)
+        _style(ax, title, None, "−Spearman(conf, error)" if neg else "AUROC")
+    axes[0].legend(frameon=False, fontsize=8, labelcolor=TEXT2, loc="upper left")
+    fig.suptitle(f"Confidence sources on held-out scenes ({target} head error)", fontsize=12, color=TEXT,
+                 x=0.06, ha="left")
+    fig.tight_layout()
+    return fig
+
+
+def plot_probe(probe: pd.DataFrame):
+    """Left: balanced accuracy of the linear support probe per feature source.
+    Right (if available): paired test — change in predicted support when a still-visible region is
+    hidden in the *other* views, vs the true change. Per-frame sources (position, DINO) cannot move."""
+    paired = "d_pred_support" in probe and probe.d_pred_support.notna().any()
+    fig, axes = plt.subplots(1, 2 if paired else 1, figsize=(12 if paired else 6.4, 4), squeeze=False)
+    ax = axes[0, 0]
+    x = np.arange(len(probe))
+    ax.bar(x, probe.balanced_acc, width=0.6, color=SERIES[0])
+    ax.axhline(0.25, color=TEXT2, linewidth=1, linestyle="--", label="chance (4 classes)")
+    ax.set_xticks(x, probe.source)
+    _style(ax, "Support (1, 2, 3, 4+) read out linearly", "feature source", "balanced accuracy")
+    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    if paired:
+        ax = axes[0, 1]
+        ax.bar(x, probe.d_pred_support, width=0.6, color=SERIES[1], label="probe: Δ predicted support")
+        ax.axhline(float(probe.d_true_support.iloc[0]), color=TEXT, linewidth=1.5, linestyle="--",
+                   label=f"true Δ support ({float(probe.d_true_support.iloc[0]):+.2f})")
+        ax.axhline(0, color=TEXT2, linewidth=1)
+        ax.set_xticks(x, probe.source)
+        _style(ax, "Region hidden in other views (pixel still visible)", "feature source",
+               "Δ support, masked − clean")
+        ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    fig.tight_layout()
+    return fig
+
+
+def _rank(a: np.ndarray) -> np.ndarray:
+    from .metrics import percentile_rank
+
+    return percentile_rank(a)
+
+
+def plot_condition_maps(maps: dict, views: list[int] | None = None, title: str = ""):
+    """Rows = views; columns = input | true error | VGGT uncertainty | head uncertainty | support.
+
+    Error and both uncertainties are shown as percentile ranks within the condition, so the three
+    maps are directly comparable: dark = ranked among the worst pixels. Panel titles give the
+    per-view Spearman between confidence and error (more negative = better).
+    """
+    from .metrics import spearman
+
+    imgs, err, vc, hc, sup = maps["images"], maps["err"], maps["vggt_conf"], maps["head_conf"], maps["support"]
+    S = imgs.shape[0]
+    views = views if views is not None else list(range(min(S, 3)))
+    r_err, r_v, r_h = _rank(err), 1 - _rank(vc), 1 - _rank(hc)
+    cols = ["input", "true error (rank)", "VGGT uncertainty", "head uncertainty", "support"]
+    fig, axes = plt.subplots(len(views), 5, figsize=(16, 2.75 * len(views)), squeeze=False)
+    for i, v in enumerate(views):
+        sv = spearman(vc[v].ravel(), err[v].ravel())
+        sh = spearman(hc[v].ravel(), err[v].ravel())
+        panels = [
+            (imgs[v], None, f"view {v}"),
+            (r_err[v], RANK_CMAP, "true error (rank)"),
+            (r_v[v], RANK_CMAP, f"VGGT uncertainty  ρ={sv:+.2f}"),
+            (r_h[v], RANK_CMAP, f"head uncertainty  ρ={sh:+.2f}"),
+            (np.minimum(sup[v], 5), SUPPORT_CMAP, "support (views)"),
+        ]
+        for j, (a, cmap, t) in enumerate(panels):
+            ax = axes[i, j]
+            if cmap is None:
+                ax.imshow(a)
+            elif cmap is SUPPORT_CMAP:
+                ax.imshow(a, cmap=cmap, vmin=-0.5, vmax=5.5)
+            else:
+                ax.imshow(a, cmap=cmap, vmin=0, vmax=1)
+            ax.set_title(t, fontsize=9, color=TEXT2)
+            ax.axis("off")
+    fig.suptitle(title or "Where each confidence source expects errors (dark = worst-ranked pixels)",
+                 fontsize=11, color=TEXT, x=0.02, ha="left")
+    fig.tight_layout()
+    return fig

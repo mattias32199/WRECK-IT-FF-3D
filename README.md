@@ -54,6 +54,7 @@ python scripts/run_experiment.py --config configs/smoke.yaml                 # 2
 python scripts/run_experiment.py --config configs/default.yaml               # full run (resumable)
 python scripts/analyze.py --config configs/default.yaml                      # summary.json + figures/
 ```
+Colab: open `notebooks/colab_exp1.ipynb` (mounts Drive, installs, tests, runs with `configs/colab.yaml`).
 Offline cluster (PSC): download `model.pt` from `facebook/VGGT-1B` once and pass `--checkpoint`.
 
 ## Tests
@@ -97,3 +98,26 @@ depth_conf, point_conf, *_conf_pct, gt_depth, is_object, …`.
 * **Visibility** uses a depth test (bilinear or nearest-of-4) plus a grazing-angle cutoff (`support_min_cos`).
   The cutoff removes aliasing at silhouettes.
 * Data is cached. Delete `data_dir` (or set `overwrite: true`) after changing scene/occlusion settings.
+
+## Readouts: learned confidence head + support probe
+
+Train small readouts on **frozen** VGGT features. VGGT itself is never fine-tuned.
+
+```bash
+# 1) cache features (DINO + aggregator layers 4/11/17/23, random-projected to 512-d)
+python scripts/extract_features.py --config configs/colab_noise.yaml --run noise          # train/val/test
+python scripts/extract_features.py --config configs/colab.yaml --run gray --scenes 40 50  # held-out tests only
+# 2) train heads + probe, evaluate on held-out scenes 40-49
+python scripts/train_readouts.py --readouts configs/readouts.yaml
+# 3) qualitative maps: input | true error | VGGT uncertainty | head uncertainty | support
+python scripts/qualitative.py --config configs/colab.yaml --split gray_masked
+```
+
+* **Confidence head** (`readouts.py`): an MLP that predicts per-pixel log error for the depth and point heads. Its confidence is −(predicted log error). Three variants:
+  * `conf_only` sees only VGGT's own confidences (a recalibration baseline);
+  * `dino` adds single-image features;
+  * `full` adds VGGT's cross-view layers.
+
+  It trains on the noise-fill run and is tested on a different fill (gray) and on unmasked view subsets. This checks that it learned more than "find the patch".
+* **Support probe:** a linear classifier per layer for support 1/2/3/4+ on visible pixels, with pixel position and DINO features as controls. A **paired test** compares the same visible pixel in the clean and masked runs. Its own image is identical in both, so only cross-view information can change the prediction; per-frame controls move by exactly 0.
+* Outputs in `out_dir`: `metrics.csv/json`, `per_condition.csv` (used to pick qualitative scenes), `probe.csv`, `heads/*.pt`, `figures/`, `qualitative/`.
