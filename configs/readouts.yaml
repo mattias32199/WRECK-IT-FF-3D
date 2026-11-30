@@ -1,0 +1,55 @@
+# Learned confidence head + support probe on frozen VGGT features (Colab paths).
+# Train on the noise-fill run (scenes 0-34), validate on 35-39, test on held-out scenes 40-49:
+#   * noise_masked / noise_clean : same fill as training
+#   * gray_masked                : different fill  -> did the head learn more than "find the patch"?
+#   * gray_subset                : no patches at all; low support from view selection
+features_dir: /content/features
+out_dir: /content/drive/MyDrive/vggt_exp1/readouts
+layers: [dino, 4, 11, 17, 23]
+proj_dim: 512
+proj_seed: 0
+
+train:
+  run: noise
+  results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+  scenes: [0, 35]
+  conditions: [clean, masked]
+val:
+  run: noise
+  results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+  scenes: [35, 40]
+  conditions: [clean, masked]
+tests:
+  noise_masked:
+    run: noise
+    results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+    scenes: [40, 50]
+    conditions: [masked]
+  noise_clean:
+    run: noise
+    results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+    scenes: [40, 50]
+    conditions: [clean]
+  gray_masked:
+    run: gray
+    results_dir: /content/drive/MyDrive/vggt_exp1/results
+    scenes: [40, 50]
+    conditions: [masked]
+  gray_subset:
+    run: gray
+    results_dir: /content/drive/MyDrive/vggt_exp1/results
+    scenes: [40, 50]
+    conditions: [subset]
+probe_test: [noise_masked, noise_clean]   # clean + masked of the same scenes -> paired probe test
+
+rows_per_condition: 3000
+hidden_rows_per_condition: 1500
+eval_rows_per_condition: 20000
+eval_hidden_rows_per_condition: 10000
+heads: [conf_only, dino, full]
+hidden: 256
+epochs: 40
+batch_size: 4096
+lr: 0.001
+weight_decay: 0.0001
+probe_steps: 500
