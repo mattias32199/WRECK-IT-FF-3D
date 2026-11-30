@@ -11,7 +11,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 
-from .metrics import SUPPORT_BINS, sparsification, support_label  # noqa: E402
+from .metrics import SUPPORT_BINS, bootstrap_region_deltas, sparsification, support_label  # noqa: E402
 
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
@@ -119,22 +119,57 @@ def plot_sparsification(df: pd.DataFrame, err_col="abs_rel", conf_col="depth_con
     return ax
 
 
-def plot_region_deltas(deltas: pd.DataFrame, ax=None):
-    """Change in confidence percentile of masked regions vs the clean run, by target support."""
+def plot_region_deltas(
+    deltas: pd.DataFrame,
+    ax=None,
+    col: str = "d_conf_pct",
+    ylabel: str = "Δ conf percentile",
+    title: str = "Region confidence change vs clean run",
+    ci: pd.DataFrame | None = None,
+    legend: bool = True,
+):
+    """Region-level change vs the clean run, by target support. Dots are regions, bars are
+    means; if `ci` (from bootstrap_region_deltas) is given, whiskers show 95% scene-bootstrap CIs."""
     ax = ax or plt.gca()
     rng = np.random.default_rng(0)
-    for k, (sv, name, col) in enumerate([(True, "visible in own view", SERIES[0]), (False, "masked in own view", SERIES[1])]):
+    for k, (sv, name, color) in enumerate([(True, "visible in own view", SERIES[0]), (False, "masked in own view", SERIES[1])]):
         sub = deltas[deltas.self_visible == sv]
         for t, g in sub.groupby("target_support"):
-            x = t + (k - 0.5) * 0.3 + rng.uniform(-0.06, 0.06, len(g))
-            ax.scatter(x, g.d_conf_pct, s=12, color=col, alpha=0.45, linewidths=0)
-            ax.plot([t + (k - 0.5) * 0.3 - 0.12, t + (k - 0.5) * 0.3 + 0.12], [g.d_conf_pct.mean()] * 2, color=col, linewidth=2.5)
-        ax.plot([], [], color=col, linewidth=2.5, label=f"{name} (bar = mean)")
+            xc = t + (k - 0.5) * 0.3
+            x = xc + rng.uniform(-0.06, 0.06, len(g))
+            ax.scatter(x, g[col], s=12, color=color, alpha=0.35, linewidths=0)
+            ax.plot([xc - 0.12, xc + 0.12], [g[col].mean()] * 2, color=color, linewidth=2.5)
+            if ci is not None and f"{col}_lo" in ci:
+                r = ci[(ci.target_support == t) & (ci.self_visible == sv)]
+                if len(r):
+                    ax.plot([xc, xc], [r[f"{col}_lo"].iloc[0], r[f"{col}_hi"].iloc[0]], color=TEXT, linewidth=1.5)
+        ax.plot([], [], color=color, linewidth=2.5, label=f"{name} (bar = mean)")
+    if ci is not None:
+        ax.plot([], [], color=TEXT, linewidth=1.5, label="95% scene-bootstrap CI")
     ax.axhline(0, color=TEXT2, linewidth=1)
     ax.set_xticks(sorted(deltas.target_support.unique()))
-    _style(ax, "Region confidence change vs clean run", "target support of region", "Δ conf percentile")
-    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    _style(ax, title, "target support of region", ylabel)
+    if legend:
+        ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
     return ax
+
+
+def plot_region_deltas_heads(deltas: pd.DataFrame, ci: pd.DataFrame | None = None):
+    """2x2 small multiples: rows = confidence / error change, columns = depth / point head.
+    Rows share a y-axis so the two heads are directly comparable."""
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7.5), sharey="row")
+    panels = [
+        (0, 0, "d_conf_pct", "Δ conf percentile", "Depth head: confidence"),
+        (0, 1, "d_pconf_pct", "Δ conf percentile", "Point head: confidence"),
+        (1, 0, "d_abs_rel", "Δ abs_rel", "Depth head: error"),
+        (1, 1, "d_point_err", "Δ relative point error", "Point head: error"),
+    ]
+    for r, c, col, yl, t in panels:
+        plot_region_deltas(deltas, ax=axes[r, c], col=col, ylabel=yl if c == 0 else None, title=t,
+                           ci=ci, legend=(r == 0 and c == 0))
+    fig.suptitle("Masked regions vs the same pixels in the clean run", fontsize=12, color=TEXT, x=0.07, ha="left")
+    fig.tight_layout()
+    return fig
 
 
 def make_report_figures(pix: pd.DataFrame, deltas: pd.DataFrame | None, out_dir: str | Path) -> list[Path]:
@@ -152,9 +187,15 @@ def make_report_figures(pix: pd.DataFrame, deltas: pd.DataFrame | None, out_dir:
         plt.close(fig)
         paths.append(out_dir / name)
     if deltas is not None and len(deltas):
+        ci = bootstrap_region_deltas(deltas)
         fig, ax = plt.subplots(figsize=(6.4, 4))
-        plot_region_deltas(deltas, ax=ax)
+        plot_region_deltas(deltas, ax=ax, ci=ci)
         fig.savefig(out_dir / "region_deltas.png", dpi=140, bbox_inches="tight")
         plt.close(fig)
         paths.append(out_dir / "region_deltas.png")
+        if "d_pconf_pct" in deltas:
+            fig = plot_region_deltas_heads(deltas, ci)
+            fig.savefig(out_dir / "region_deltas_heads.png", dpi=140, bbox_inches="tight")
+            plt.close(fig)
+            paths.append(out_dir / "region_deltas_heads.png")
     return paths

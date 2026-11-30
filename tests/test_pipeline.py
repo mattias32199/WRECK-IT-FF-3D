@@ -82,7 +82,13 @@ def test_end_to_end_with_oracle(small_cfg):
     if len(zero):
         assert zero.d_conf_pct.mean() < 0
 
+    assert {"d_pconf_pct", "d_point_err"} <= set(deltas.columns)
+    ci_rows = summary["region_deltas_by_target"]
+    assert all("d_conf_pct_lo" in r and "d_point_err_hi" in r for r in ci_rows)
+    assert (out / "region_deltas_ci.csv").exists()
+
     figs = make_report_figures(pix, deltas, out / "figures")
+    assert any(f.name == "region_deltas_heads.png" for f in figs)
     assert all(f.exists() and f.stat().st_size > 0 for f in figs)
 
 

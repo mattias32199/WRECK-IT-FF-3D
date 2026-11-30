@@ -190,3 +190,48 @@ def test_paired_region_deltas():
     d = paired_region_deltas(pd.concat([base, masked]))
     assert len(d) >= 1 and (d.region_id == 0).all()
     assert np.isclose((d.d_conf_pct * d.n).sum() / d.n.sum(), -0.3)
+
+
+def test_paired_region_deltas_includes_point_head():
+    base = _toy_table()
+    base["condition"], base["kind"] = "clean", "clean"
+    masked = base.copy()
+    masked["condition"], masked["kind"] = "masked_0", "masked"
+    masked.loc[:99, ["region_id", "target_support"]] = 0
+    masked.loc[:99, "point_err"] += 0.1
+    d = paired_region_deltas(pd.concat([base, masked]))
+    for c in ("d_pconf_pct", "d_log_pconf", "d_point_err"):
+        assert c in d
+    assert np.isclose((d.d_point_err * d.n).sum() / d.n.sum(), 0.1, atol=1e-6)
+    assert np.allclose(d.d_pconf_pct, 0)
+
+
+def _fake_deltas(n_scenes=20, per_scene=4, effect=-0.2, seed=0):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for s in range(n_scenes):
+        scene_shift = rng.normal(0, 0.05)  # scenes differ -> regions within a scene correlated
+        for r in range(per_scene):
+            for sv, eff in ((False, effect), (True, 0.0)):
+                rows.append({"scene_id": f"s{s}", "condition": "masked_0", "region_id": r, "target_support": r % 2,
+                             "self_visible": sv, "d_conf_pct": eff + scene_shift + rng.normal(0, 0.05),
+                             "d_abs_rel": 0.1 * (not sv) + rng.normal(0, 0.02)})
+    return pd.DataFrame(rows)
+
+
+def test_bootstrap_region_deltas_ci():
+    from confprobe.metrics import bootstrap_region_deltas
+
+    d = _fake_deltas()
+    ci = bootstrap_region_deltas(d, cols=("d_conf_pct", "d_abs_rel"))
+    assert len(ci) == 4 and set(ci.columns) >= {"d_conf_pct_lo", "d_conf_pct_hi", "n_regions", "n_scenes"}
+    assert (ci.d_conf_pct_lo <= ci.d_conf_pct).all() and (ci.d_conf_pct <= ci.d_conf_pct_hi).all()
+    hidden = ci[~ci.self_visible]
+    assert (hidden.d_conf_pct_hi < 0).all()  # a real effect excludes zero
+    vis = ci[ci.self_visible]
+    assert ((vis.d_conf_pct_lo < 0) & (vis.d_conf_pct_hi > 0)).all()  # no effect: CI covers zero
+    # deterministic, and fewer scenes -> wider intervals
+    assert ci.equals(bootstrap_region_deltas(d, cols=("d_conf_pct", "d_abs_rel")))
+    small = bootstrap_region_deltas(_fake_deltas(n_scenes=5), cols=("d_conf_pct",))
+    w = lambda t: (t.d_conf_pct_hi - t.d_conf_pct_lo).mean()  # noqa: E731
+    assert w(small) > w(ci)

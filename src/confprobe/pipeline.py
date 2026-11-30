@@ -22,7 +22,7 @@ import yaml
 
 from .config import ExperimentConfig
 from .dataset import ConditionSample, SceneSample, build_conditions, generate_scene, scene_id_for
-from .metrics import evaluate_condition, paired_region_deltas, summarize
+from .metrics import bootstrap_region_deltas, evaluate_condition, paired_region_deltas, summarize
 from .vggt_runner import VGGTRunner
 
 log = logging.getLogger("confprobe")
@@ -192,12 +192,10 @@ def aggregate(cfg: ExperimentConfig, pix: pd.DataFrame | None = None, poses: pd.
     deltas = paired_region_deltas(pix)
     if len(deltas):
         deltas.to_csv(out / "region_deltas.csv", index=False)
-        summary["region_deltas_by_target"] = (
-            deltas.groupby(["target_support", "self_visible"])[["d_conf_pct", "d_log_conf", "d_abs_rel", "support_mean"]]
-            .mean()
-            .reset_index()
-            .to_dict(orient="records")
-        )
+        ci = bootstrap_region_deltas(deltas)
+        ci.to_csv(out / "region_deltas_ci.csv", index=False)
+        # mean region-level deltas with 95% scene-bootstrap CIs (depth + point head)
+        summary["region_deltas_by_target"] = ci.to_dict(orient="records")
     summary = _jsonable(summary)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary

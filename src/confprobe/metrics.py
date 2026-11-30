@@ -310,12 +310,15 @@ def summarize(df: pd.DataFrame, cfg: EvalConfig | None = None) -> dict:
 def paired_region_deltas(df: pd.DataFrame, baseline: str = "clean") -> pd.DataFrame:
     """For every masked-region pixel, compare against the same pixel in the baseline run.
 
-    Returns one row per (scene, condition, region) with mean confidence percentile /
-    error in both runs and the deltas. Requires the same pixel stride for both.
+    Returns one row per (scene, condition, region, self_visible) with mean confidence
+    percentile / log-confidence / error in both runs and the deltas, for the depth head
+    (``d_conf_pct``, ``d_log_conf``, ``d_abs_rel``) and the point head (``d_pconf_pct``,
+    ``d_log_pconf``, ``d_point_err``). Requires the same pixel stride for both runs.
     """
     keys = ["scene_id", "view", "y", "x"]
+    vals = ["depth_conf_pct", "abs_rel", "depth_conf", "point_conf_pct", "point_err", "point_conf"]
     cond_str = df.condition.astype(str)
-    base = df.loc[cond_str == baseline, keys + ["depth_conf_pct", "abs_rel", "depth_conf"]].copy()
+    base = df.loc[cond_str == baseline, keys + vals].copy()
     reg = df.loc[(df.region_id >= 0) & (cond_str != baseline) & (df.kind.astype(str) == "masked")].copy()
     for t in (base, reg):  # plain string keys: avoids categorical-merge pitfalls
         for col in ("scene_id", "condition", "kind"):
@@ -324,18 +327,74 @@ def paired_region_deltas(df: pd.DataFrame, baseline: str = "clean") -> pd.DataFr
     if len(reg) == 0 or len(base) == 0:
         return pd.DataFrame()
     m = reg.merge(base, on=keys, suffixes=("", "_base"))
-    g = m.groupby(["scene_id", "condition", "region_id", "target_support", "self_visible"])
+    for c in ("depth_conf", "point_conf"):  # log once, then plain means (fast, no lambdas)
+        m[f"log_{c}"] = np.log(m[c].astype(np.float64))
+        m[f"log_{c}_base"] = np.log(m[f"{c}_base"].astype(np.float64))
+    g = m.groupby(["scene_id", "condition", "region_id", "target_support", "self_visible"], observed=True)
     res = g.agg(
         n=("abs_rel", "size"),
         support_mean=("support", "mean"),
         conf_pct=("depth_conf_pct", "mean"),
         conf_pct_base=("depth_conf_pct_base", "mean"),
-        log_conf=("depth_conf", lambda x: float(np.log(x).mean())),
-        log_conf_base=("depth_conf_base", lambda x: float(np.log(x).mean())),
+        log_conf=("log_depth_conf", "mean"),
+        log_conf_base=("log_depth_conf_base", "mean"),
         abs_rel=("abs_rel", "mean"),
         abs_rel_base=("abs_rel_base", "mean"),
+        pconf_pct=("point_conf_pct", "mean"),
+        pconf_pct_base=("point_conf_pct_base", "mean"),
+        log_pconf=("log_point_conf", "mean"),
+        log_pconf_base=("log_point_conf_base", "mean"),
+        point_err=("point_err", "mean"),
+        point_err_base=("point_err_base", "mean"),
     ).reset_index()
     res["d_conf_pct"] = res.conf_pct - res.conf_pct_base
     res["d_log_conf"] = res.log_conf - res.log_conf_base
     res["d_abs_rel"] = res.abs_rel - res.abs_rel_base
+    res["d_pconf_pct"] = res.pconf_pct - res.pconf_pct_base
+    res["d_log_pconf"] = res.log_pconf - res.log_pconf_base
+    res["d_point_err"] = res.point_err - res.point_err_base
     return res
+
+
+DELTA_COLS = ("d_conf_pct", "d_log_conf", "d_abs_rel", "d_pconf_pct", "d_log_pconf", "d_point_err")
+
+
+def bootstrap_region_deltas(
+    deltas: pd.DataFrame,
+    cols=DELTA_COLS,
+    group=("target_support", "self_visible"),
+    n_boot: int = 2000,
+    ci: float = 0.95,
+    seed: int = 0,
+) -> pd.DataFrame:
+    """Mean region-level delta per group with a scene-level bootstrap CI.
+
+    Scenes (not regions or pixels) are resampled with replacement, because regions
+    and pixels within a scene are not independent. Each group's estimate is the mean
+    over its regions; returns columns <col>, <col>_lo, <col>_hi plus counts.
+    """
+    if len(deltas) == 0:
+        return pd.DataFrame()
+    cols = [c for c in cols if c in deltas]
+    rng = np.random.default_rng(seed)
+    scenes = np.array(sorted(deltas.scene_id.astype(str).unique()))
+    a = (1 - ci) / 2
+    rows = []
+    for key, g in deltas.groupby(list(group), observed=True):
+        key = key if isinstance(key, tuple) else (key,)
+        # per-scene sums and counts -> fast bootstrap via resampled scene weights
+        per = g.groupby(g.scene_id.astype(str))[cols].agg(["sum", "count"])
+        sums = np.stack([per[(c, "sum")].reindex(scenes, fill_value=0).to_numpy() for c in cols], 1)
+        cnts = per[(cols[0], "count")].reindex(scenes, fill_value=0).to_numpy()
+        w = rng.multinomial(len(scenes), np.full(len(scenes), 1 / len(scenes)), size=n_boot)  # (B, n_scenes)
+        bs_cnt = w @ cnts
+        ok = bs_cnt > 0
+        bs = (w @ sums)[ok] / bs_cnt[ok, None]
+        row = dict(zip(group, key))
+        row.update(n_regions=int(len(g)), n_scenes=int((cnts > 0).sum()))
+        for i, c in enumerate(cols):
+            row[c] = float(g[c].mean())
+            row[f"{c}_lo"] = float(np.quantile(bs[:, i], a)) if len(bs) else float("nan")
+            row[f"{c}_hi"] = float(np.quantile(bs[:, i], 1 - a)) if len(bs) else float("nan")
+        rows.append(row)
+    return pd.DataFrame(rows)
