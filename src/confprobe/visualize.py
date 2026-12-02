@@ -13,27 +13,44 @@ from matplotlib.colors import ListedColormap  # noqa: E402
 
 from .metrics import SUPPORT_BINS, bootstrap_region_deltas, sparsification, support_label  # noqa: E402
 
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
+SERIES = ["royalblue", "orangered", "mediumseagreen", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+TEXT, TEXT2, GRID = "#191919", "#555555", "#e6e6e6"
+GRAY = "#9c9c9c"  # VGGT baseline
+LEGEND_FS, LABEL_FS, TICK_FS, TITLE_FS = 10, 11, 10, 13
 # sequential blue steps for discrete support levels 0..4+
 SUPPORT_CMAP = ListedColormap(["#efefef", "#b6d5f8", "#84b9f3", "#338ced", "#1757ac", "#0e3d7e"])
 
 
 def _style(ax, title=None, xlabel=None, ylabel=None):
     ax.set_facecolor("white")
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    for s in ("left", "bottom"):
-        ax.spines[s].set_color(GRID)
-    ax.tick_params(colors=TEXT2, labelsize=9)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    for sp in ("left", "bottom"):
+        ax.spines[sp].set_color(GRID)
+    ax.tick_params(colors=TEXT2, labelsize=TICK_FS)
     ax.grid(axis="y", color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     if title:
-        ax.set_title(title, color=TEXT, fontsize=11, loc="left")
+        ax.set_title(title, color=TEXT, fontsize=TITLE_FS, loc="left")
     if xlabel:
-        ax.set_xlabel(xlabel, color=TEXT2, fontsize=9)
+        ax.set_xlabel(xlabel, color=TEXT2, fontsize=LABEL_FS)
     if ylabel:
-        ax.set_ylabel(ylabel, color=TEXT2, fontsize=9)
+        ax.set_ylabel(ylabel, color=TEXT2, fontsize=LABEL_FS)
+
+
+def _legend_above(ax, ncol: int = 2):
+    """Legend in a row between the title and the plot area, so it never covers data."""
+    title = ax.get_title(loc="left")
+    if title:
+        ax.set_title(title, color=TEXT, fontsize=TITLE_FS, loc="left", pad=30)
+    ax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.0), ncol=ncol, frameon=False,
+              fontsize=LEGEND_FS, labelcolor=TEXT, handlelength=1.4, columnspacing=1.4, borderaxespad=0.2)
+
+
+def _fig_legend(fig, handles, labels, ncol: int, y: float = 1.0):
+    """One shared legend across the top of a multi-panel figure."""
+    fig.legend(handles, labels, loc="lower left", bbox_to_anchor=(0.01, y), ncol=ncol, frameon=False,
+               fontsize=LEGEND_FS + 1, labelcolor=TEXT, handlelength=1.4, columnspacing=1.8)
 
 
 def _bin_col(df: pd.DataFrame) -> pd.Series:
@@ -51,7 +68,7 @@ def save_condition_preview(sample, cond, path: str | Path) -> Path:
     gd = sample.render.depth[cond.view_indices]
     for j in range(S):
         axes[0, j].imshow(cond.images[j])
-        axes[0, j].set_title(f"view {cond.view_indices[j]}", fontsize=8, color=TEXT2)
+        axes[0, j].set_title(f"view {cond.view_indices[j]}", fontsize=10, color=TEXT2)
         im = axes[1, j].imshow(np.minimum(cond.support[j], 5), cmap=SUPPORT_CMAP, vmin=-0.5, vmax=5.5)
         axes[2, j].imshow(gd[j], cmap="Greys")
         for i in range(3):
@@ -59,7 +76,7 @@ def save_condition_preview(sample, cond, path: str | Path) -> Path:
     cb = fig.colorbar(im, ax=axes[1, :].tolist(), fraction=0.02, ticks=range(6))
     cb.ax.set_yticklabels(["0", "1", "2", "3", "4", "5+"], fontsize=7)
     cb.set_label("support (views)", fontsize=8, color=TEXT2)
-    fig.suptitle(f"{cond.scene_id} / {cond.name}: input · support · GT depth", fontsize=10, color=TEXT)
+    fig.suptitle(f"{cond.scene_id} / {cond.name}: input · support · GT depth", fontsize=12, color=TEXT)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=110, bbox_inches="tight")
     plt.close(fig)
@@ -87,9 +104,9 @@ def plot_conf_by_support(df: pd.DataFrame, conf_col: str = "depth_conf_pct", ax=
             patch.set(facecolor=col, edgecolor=col)
         ax.plot([], [], color=col, linewidth=6, label=name)
     ax.set_xticks(range(len(labels)), labels)
-    _style(ax, f"Confidence vs geometric support", "support (# input views that see the point unmasked)",
+    _style(ax, "Confidence vs geometric support", "support (# input views that see the point unmasked)",
            "depth-conf percentile" if conf_col.endswith("pct") else conf_col)
-    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    _legend_above(ax)
     return ax
 
 
@@ -104,8 +121,9 @@ def plot_error_by_support(df: pd.DataFrame, err_col: str = "abs_rel", ax=None):
         ax.bar(x, med, width=w - 0.04, color=col, label=name)
     ax.set_yscale("log")
     ax.set_xticks(range(len(labels)), labels)
-    _style(ax, "Depth error vs geometric support", "support", f"median {err_col} (log)")
-    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    _style(ax, "Depth error vs geometric support", "support (# input views that see the point unmasked)",
+           f"median {err_col} (log)")
+    _legend_above(ax)
     return ax
 
 
@@ -113,9 +131,9 @@ def plot_sparsification(df: pd.DataFrame, err_col="abs_rel", conf_col="depth_con
     ax = ax or plt.gca()
     fr, curve, oracle, ause = sparsification(df[err_col].to_numpy(), df[conf_col].to_numpy())
     ax.plot(fr, curve, color=SERIES[0], linewidth=2, label=f"by VGGT confidence (AUSE {ause:.3f})")
-    ax.plot(fr, oracle, color=TEXT2, linewidth=2, linestyle="--", label="oracle (by true error)")
-    _style(ax, "Sparsification", "fraction of pixels removed", f"mean {err_col} of remaining")
-    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    ax.plot(fr, oracle, color=GRAY, linewidth=2, linestyle="--", label="oracle (by true error)")
+    _style(ax, "Sparsification", "fraction of pixels removed (least confident first)", f"mean {err_col} of remaining")
+    _legend_above(ax, ncol=2)
     return ax
 
 
@@ -150,7 +168,7 @@ def plot_region_deltas(
     ax.set_xticks(sorted(deltas.target_support.unique()))
     _style(ax, title, "target support of region", ylabel)
     if legend:
-        ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+        _legend_above(ax, ncol=3 if ci is not None else 2)
     return ax
 
 
@@ -166,9 +184,12 @@ def plot_region_deltas_heads(deltas: pd.DataFrame, ci: pd.DataFrame | None = Non
     ]
     for r, c, col, yl, t in panels:
         plot_region_deltas(deltas, ax=axes[r, c], col=col, ylabel=yl if c == 0 else None, title=t,
-                           ci=ci, legend=(r == 0 and c == 0))
-    fig.suptitle("Masked regions vs the same pixels in the clean run", fontsize=12, color=TEXT, x=0.07, ha="left")
-    fig.tight_layout()
+                           ci=ci, legend=False)
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    h, l = axes[0, 0].get_legend_handles_labels()
+    _fig_legend(fig, h, l, ncol=len(l), y=0.905)
+    fig.suptitle("Masked regions vs the same pixels in the clean run", fontsize=TITLE_FS + 1, color=TEXT,
+                 x=0.01, y=0.995, ha="left")
     return fig
 
 
@@ -181,14 +202,14 @@ def make_report_figures(pix: pd.DataFrame, deltas: pd.DataFrame | None, out_dir:
         ("error_by_support.png", lambda ax: plot_error_by_support(pix, ax=ax)),
         ("sparsification.png", lambda ax: plot_sparsification(pix, ax=ax)),
     ]:
-        fig, ax = plt.subplots(figsize=(6.4, 4))
+        fig, ax = plt.subplots(figsize=(6.8, 4.6))
         fn(ax)
         fig.savefig(out_dir / name, dpi=140, bbox_inches="tight")
         plt.close(fig)
         paths.append(out_dir / name)
     if deltas is not None and len(deltas):
         ci = bootstrap_region_deltas(deltas)
-        fig, ax = plt.subplots(figsize=(6.4, 4))
+        fig, ax = plt.subplots(figsize=(6.8, 4.6))
         plot_region_deltas(deltas, ax=ax, ci=ci)
         fig.savefig(out_dir / "region_deltas.png", dpi=140, bbox_inches="tight")
         plt.close(fig)
@@ -206,41 +227,48 @@ def make_report_figures(pix: pd.DataFrame, deltas: pd.DataFrame | None, out_dir:
 # --------------------------------------------------------------------------- #
 SOURCE_LABELS = {"vggt": "VGGT confidence", "conf_only": "head: VGGT conf only",
                  "dino": "head: + DINO (single-view)", "full": "head: + VGGT layers"}
-SOURCE_COLORS = {"vggt": "#9c9c9c", "conf_only": SERIES[0], "dino": SERIES[1], "full": SERIES[2]}
+SOURCE_COLORS = {"vggt": GRAY, "conf_only": SERIES[0], "dino": SERIES[1], "full": SERIES[2]}
 # sequential single-hue ramp (light -> dark blue) for rank maps
 RANK_CMAP = ListedColormap(plt.get_cmap("Blues")(np.linspace(0.08, 1.0, 256)))
 
 
 def plot_head_comparison(metrics: pd.DataFrame, target: str = "depth"):
     """Grouped bars per test split: within-condition Spearman(conf, -error) on all pixels and on
-    pixels hidden in their own view, and AUROC for flagging hidden pixels. Higher = better."""
+    pixels hidden in their own view, and AUROC for flagging hidden pixels. Higher = better.
+    Splits without data for a panel (e.g. no hidden pixels in clean runs) are left out of it."""
     panels = [
         ("uniform", "spearman_within_condition", "Ranks error (all pixels)", True),
         ("hidden", "spearman_within_condition", "Ranks error (hidden pixels)", True),
         ("all", "auroc_flags_hidden", "Flags hidden pixels (AUROC)", False),
     ]
     m = metrics[metrics.target == target]
-    splits = list(dict.fromkeys(m.split))
+    all_splits = list(dict.fromkeys(m.split))
     sources = [s for s in ("vggt", "conf_only", "dino", "full") if s in set(m.source)]
-    fig, axes = plt.subplots(1, len(panels), figsize=(5.2 * len(panels), 4.2))
+    fig, axes = plt.subplots(1, len(panels), figsize=(15.5, 4.6),
+                             gridspec_kw={"width_ratios": [max(1, len(all_splits))] + [2, 2]})
     w = 0.8 / len(sources)
+    handles = {}
     for ax, (grp, met, title, neg) in zip(axes, panels):
+        def value(sp, src):
+            r = m[(m.split == sp) & (m.source == src) & (m.group == grp) & (m.metric == met)]
+            v = r.value.iloc[0] if len(r) else None
+            v = float(v) if v is not None and pd.notna(v) else np.nan
+            return -v if neg else v  # Spearman(conf, err) is negative when good -> flip
+
+        splits = [sp for sp in all_splits if any(np.isfinite(value(sp, s)) for s in sources)]
         for i, src in enumerate(sources):
-            vals = []
-            for sp in splits:
-                r = m[(m.split == sp) & (m.source == src) & (m.group == grp) & (m.metric == met)]
-                v = float(r.value.iloc[0]) if len(r) and r.value.iloc[0] is not None else np.nan
-                vals.append(-v if neg else v)  # Spearman(conf, err) is negative when good -> flip
             x = np.arange(len(splits)) + (i - (len(sources) - 1) / 2) * w
-            ax.bar(x, vals, width=w - 0.03, color=SOURCE_COLORS[src], label=SOURCE_LABELS[src])
+            b = ax.bar(x, [value(sp, src) for sp in splits], width=w - 0.03, color=SOURCE_COLORS[src])
+            handles[src] = b
         if not neg:
             ax.axhline(0.5, color=TEXT2, linewidth=1, linestyle="--")
-        ax.set_xticks(range(len(splits)), splits, rotation=20)
+            ax.text(len(splits) - 0.5, 0.5, " chance", va="bottom", ha="right", fontsize=TICK_FS, color=TEXT2)
+        ax.set_xticks(range(len(splits)), [sp.replace("_", " ") for sp in splits])
         _style(ax, title, None, "−Spearman(conf, error)" if neg else "AUROC")
-    axes[0].legend(frameon=False, fontsize=8, labelcolor=TEXT2, loc="upper left")
-    fig.suptitle(f"Confidence sources on held-out scenes ({target} head error)", fontsize=12, color=TEXT,
-                 x=0.06, ha="left")
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0, 1, 0.86))
+    _fig_legend(fig, [handles[s] for s in sources], [SOURCE_LABELS[s] for s in sources], ncol=len(sources), y=0.87)
+    fig.suptitle(f"Confidence sources on held-out scenes ({target} head error)", fontsize=TITLE_FS + 1,
+                 color=TEXT, x=0.01, y=0.995, ha="left")
     return fig
 
 
@@ -249,14 +277,14 @@ def plot_probe(probe: pd.DataFrame):
     Right (if available): paired test — change in predicted support when a still-visible region is
     hidden in the *other* views, vs the true change. Per-frame sources (position, DINO) cannot move."""
     paired = "d_pred_support" in probe and probe.d_pred_support.notna().any()
-    fig, axes = plt.subplots(1, 2 if paired else 1, figsize=(12 if paired else 6.4, 4), squeeze=False)
+    fig, axes = plt.subplots(1, 2 if paired else 1, figsize=(13 if paired else 6.6, 4.6), squeeze=False)
     ax = axes[0, 0]
     x = np.arange(len(probe))
     ax.bar(x, probe.balanced_acc, width=0.6, color=SERIES[0])
     ax.axhline(0.25, color=TEXT2, linewidth=1, linestyle="--", label="chance (4 classes)")
     ax.set_xticks(x, probe.source)
     _style(ax, "Support (1, 2, 3, 4+) read out linearly", "feature source", "balanced accuracy")
-    ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+    _legend_above(ax, ncol=1)
     if paired:
         ax = axes[0, 1]
         ax.bar(x, probe.d_pred_support, width=0.6, color=SERIES[1], label="probe: Δ predicted support")
@@ -266,7 +294,7 @@ def plot_probe(probe: pd.DataFrame):
         ax.set_xticks(x, probe.source)
         _style(ax, "Region hidden in other views (pixel still visible)", "feature source",
                "Δ support, masked − clean")
-        ax.legend(frameon=False, fontsize=8, labelcolor=TEXT2)
+        _legend_above(ax, ncol=2)
     fig.tight_layout()
     return fig
 
@@ -310,9 +338,9 @@ def plot_condition_maps(maps: dict, views: list[int] | None = None, title: str =
                 ax.imshow(a, cmap=cmap, vmin=-0.5, vmax=5.5)
             else:
                 ax.imshow(a, cmap=cmap, vmin=0, vmax=1)
-            ax.set_title(t, fontsize=9, color=TEXT2)
+            ax.set_title(t, fontsize=12, color=TEXT)
             ax.axis("off")
     fig.suptitle(title or "Where each confidence source expects errors (dark = worst-ranked pixels)",
-                 fontsize=11, color=TEXT, x=0.02, ha="left")
+                 fontsize=14, color=TEXT, x=0.01, ha="left")
     fig.tight_layout()
     return fig
