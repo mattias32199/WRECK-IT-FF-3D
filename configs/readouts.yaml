@@ -1,0 +1,50 @@
+features_dir: /content/features
+out_dir: /content/drive/MyDrive/vggt_exp1/readouts
+layers: [dino, 4, 11, 17, 23]
+proj_dim: 512
+proj_seed: 0
+
+train:
+  run: noise
+  results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+  scenes: [0, 35]
+  conditions: [clean, masked]
+val:
+  run: noise
+  results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+  scenes: [35, 40]
+  conditions: [clean, masked]
+tests:
+  clean:
+    run: noise
+    results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+    scenes: [40, 50]
+    conditions: [clean]
+  noise-masked:
+    run: noise
+    results_dir: /content/drive/MyDrive/vggt_exp1/results_noise
+    scenes: [40, 50]
+    conditions: [masked]
+  gray-masked:
+    run: gray
+    results_dir: /content/drive/MyDrive/vggt_exp1/results
+    scenes: [40, 50]
+    conditions: [masked]
+  view_subsets:
+    run: gray
+    results_dir: /content/drive/MyDrive/vggt_exp1/results
+    scenes: [40, 50]
+    conditions: [subset]
+probe_test: [noise-masked, clean]
+
+rows_per_condition: 3000
+hidden_rows_per_condition: 1500
+eval_rows_per_condition: 20000
+eval_hidden_rows_per_condition: 10000
+heads: [conf_only, dino, full]
+hidden: 256
+epochs: 40
+batch_size: 4096
+lr: 0.001
+weight_decay: 0.0001
+probe_steps: 500

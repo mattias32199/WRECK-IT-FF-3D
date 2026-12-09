@@ -1,0 +1,50 @@
+name: exp1_confidence_probe
+n_scenes: 50
+seed_offset: 0
+
+scene:
+  n_objects: [6, 12]
+  object_size: [0.15, 0.55]
+  sphere_prob: 0.35
+
+camera:
+  n_views: 8
+  height: 392
+  width: 518
+  fov_x_deg: 65.0
+  arc_deg: 120.0
+  shuffle: false
+
+conditions:
+  include_clean: true
+  n_masked: 2
+  view_subsets: [2, 4]
+  occlusion:
+    regions_per_condition: 4
+    target_supports: [0, 1, 2, 3]
+    region_radius: [0.15, 0.35]
+    min_visible_views: 4
+    mask_shape: bbox
+    mask_dilation: 3
+    fill: gray
+
+render:
+  ssaa: 2
+  device: cuda
+
+model:
+  weights: facebook/VGGT-1B
+  checkpoint: null
+  device: null
+
+eval:
+  pixel_stride: 2
+  aggregate_frac: 0.25
+  align_on: supported
+  err_threshold: 0.05
+
+output:
+  data_dir: data/synthetic
+  results_dir: results/exp1
+  save_raw_predictions: false
+  overwrite: false
