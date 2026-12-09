@@ -331,3 +331,42 @@ def plot_condition_maps(maps: dict, views: list[int] | None = None, title: str =
     )
     fig.tight_layout()
     return fig
+
+
+def _rank_valid(a: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Percentile rank over valid pixels only."""
+    from .metrics import percentile_rank
+
+    out = np.full(a.shape, np.nan, np.float32)
+    out[valid] = percentile_rank(a[valid])
+    return out
+
+
+def plot_tum_maps(maps: dict, views: list[int], title: str = ""):
+    from .metrics import spearman
+
+    err, vc, hc, imgs = maps["err"], maps["vggt_conf"], maps["head_conf"], maps["images"]
+    valid = np.isfinite(err)
+    r_err, r_v, r_h = _rank_valid(err, valid), 1 - _rank_valid(vc, valid), 1 - _rank_valid(hc, valid)
+    cmap = RANK_CMAP.copy()
+    cmap.set_bad("#bdbdbd")
+    fig, axes = plt.subplots(len(views), 4, figsize=(13, 2.75 * len(views)), squeeze=False)
+    for i, v in enumerate(views):
+        ok = valid[v]
+        sv = spearman(vc[v][ok], err[v][ok])
+        sh = spearman(hc[v][ok], err[v][ok])
+        panels = [
+            (imgs[v], None, f"view {v}"),
+            (r_err[v], cmap, "depth error vs Kinect (rank)"),
+            (r_v[v], cmap, f"VGGT uncertainty  ρ={sv:+.2f}"),
+            (r_h[v], cmap, f"error-head uncertainty  ρ={sh:+.2f}"),
+        ]
+        for j, (a, cm, t) in enumerate(panels):
+            ax = axes[i, j]
+            ax.imshow(a) if cm is None else ax.imshow(np.ma.masked_invalid(a), cmap=cm, vmin=0, vmax=1)
+            ax.set_title(t, fontsize=12, color=TEXT)
+            ax.axis("off")
+    fig.suptitle(title or "Dark = ranked among the worst pixels · gray = no Kinect depth",
+                 fontsize=14, color=TEXT, x=0.01, ha="left")
+    fig.tight_layout()
+    return fig

@@ -22,6 +22,8 @@ from .vggt_runner import PATCH_SIZE
 
 log = logging.getLogger("confprobe")
 
+
+# constants
 ROW_COLUMNS = [
     "scene_id", "condition", "kind", "view", "y", "x", "abs_rel", "point_err", "depth_conf", "point_conf",
     "support", "self_visible", "region_id", "target_support",
@@ -533,3 +535,12 @@ def run_readouts(cfg: ReadoutConfig) -> dict:
         probe_df.insert(0, "test_split", "+".join(pnames))
         probe_df.to_csv(out / "probe.csv", index=False)
     return {"metrics": results, "per_condition": per_cond_df, "probe": probe_df, "infos": infos}
+
+
+def feature_config_for_head(info: dict, proj_seed: int = 0):
+    """Rebuild the FeatureConfig a saved head was trained with.."""
+    from .features import FeatureConfig
+
+    keys = info["keys"]
+    layers = tuple("dino" if k == "dino" else int(k[1:]) for k in keys)
+    return FeatureConfig(layers, info["in_dim"] // len(keys) if keys else 0, proj_seed)
